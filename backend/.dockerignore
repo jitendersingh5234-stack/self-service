@@ -1,0 +1,15 @@
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+env/
+.vite/
+node_modules/
+.dockerignore
+Dockerfile
+*.md
+.vscode/

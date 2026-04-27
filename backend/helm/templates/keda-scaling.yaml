@@ -1,0 +1,20 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Values.scaledObject.name }}
+  namespace: {{ .Values.scaledObject.namespace }}
+spec:
+  scaleTargetRef:
+    name: {{ .Values.scaledObject.scaleTargetRef.name }}
+  minReplicaCount: {{ .Values.scaledObject.minReplicaCount }}
+  maxReplicaCount: {{ .Values.scaledObject.maxReplicaCount }}
+  cooldownPeriod: {{ .Values.scaledObject.cooldownPeriod }}
+  triggers:
+{{- range .Values.scaledObject.triggers }}
+    - type: {{ .type }}
+      metricType: {{ .metricType }}
+      metadata:
+        {{- range $key, $value := .metadata }}
+        {{ $key }}: "{{ $value }}"
+        {{- end }}
+{{- end }}

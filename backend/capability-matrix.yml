@@ -1,0 +1,12 @@
+maven:
+  allowed_deployments:
+    - eks
+    - ec2
+  runners:
+    - banking-java17-runner
+
+nodejs:
+  allowed_deployments:
+    - eks
+  runners:
+    - banking-java17-runner

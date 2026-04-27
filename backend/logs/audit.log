@@ -1,0 +1,4 @@
+{"timestamp": "2026-04-08T15:48:14.756748Z", "event": "login_success", "username": "jitender.singh", "ip": "127.0.0.1", "provider": "active_directory"}
+{"timestamp": "2026-04-09T17:52:47.289107Z", "event": "login_success", "username": "jitender.singh", "ip": "127.0.0.1", "provider": "active_directory"}
+{"timestamp": "2026-04-09T18:12:37.967500Z", "event": "login_success", "username": "jitender.singh", "ip": "127.0.0.1", "provider": "active_directory"}
+{"timestamp": "2026-04-20T19:04:38.232567Z", "event": "verification_test", "username": "test_audit_user", "details": {"action": "testing_audit_robustness"}}

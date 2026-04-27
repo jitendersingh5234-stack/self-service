@@ -1,0 +1,166 @@
+namespace:
+  name: {{ chart_name }}
+  labels:
+    environment: {{ environment }}
+
+image:
+  repository: 003505291823.dkr.ecr.eu-west-2.amazonaws.com/cdh-prod-{{ chart_name }}-ecr-repo
+  pullPolicy: IfNotPresent
+  tag: ""
+
+serviceAccount:
+  create: true
+  name: {{ chart_name }}-sa
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  annotations:
+    alb.ingress.kubernetes.io/backend-protocol: HTTP
+    alb.ingress.kubernetes.io/group.name: {{ chart_name }}
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health
+    alb.ingress.kubernetes.io/healthcheck-port: "8083"
+    alb.ingress.kubernetes.io/load-balancer-name: cdh-{{ environment }}-{{ chart_name }}-eks-int-alb
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/security-groups: sg-06547175613c7d910 ## cdh-{{ environment }}-coreapps-lb-sg
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/subnets: subnet-0e8ca99a36f7fa650, subnet-0b9559eeaa425a191
+    alb.ingress.kubernetes.io/certificate-arn: 
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}, {"HTTP": 80}]'
+    alb.ingress.kubernetes.io/load-balancer-attributes: access_logs.s3.enabled=true,access_logs.s3.bucket=cdh-{{ environment }}-euw2-{{ chart_name }}-eks-int-alb-log-bucket,access_logs.s3.prefix=internalalb,deletion_protection.enabled=true
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=60
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/tags: map-migrated=d-server-02g3875ws7yaqz,Provisioner=helm,Gitlab-repository=productengineering/redpinconnect/hosted-app-backend-service,ApplicationID={{ chart_name }},CostCenter=Productengg,Environment={{ environment_upper }},Product=Property,AppName=PropertyConnect
+    alb.ingress.kubernetes.io/success-codes: 200-399
+  generation: 2
+  labels:
+    app.kubernetes.io/instance: {{ chart_name }}-{{ environment }}
+    app.kubernetes.io/name: {{ chart_name }}
+  name: {{ chart_name }}-service
+  namespace: {{ chart_name }}
+  hosts:
+    - host: b2b-api.{{ environment }}.currenciesdirect.com
+      paths:
+        - path: /b2b-connector/
+          pathType: Prefix
+          backend:
+            serviceName: {{ chart_name }}-{{ environment }}
+            servicePort: 8083
+        - path: /b2b-connector/actuator/
+          pathType: Prefix
+          backend:
+            serviceName: {{ chart_name }}-{{ environment }}
+            servicePort: 8083
+  tls: []
+
+
+env:
+  plain:
+    SPRING_PROFILES_ACTIVE: {{ environment }}
+  {{ secrets_block }}
+
+{{ secret_provider_block }}
+
+podSecurityContext:
+  runAsUser: 1000
+  fsGroup: 2000
+
+securityContext:
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    memory: "1Gi" # Request 1 GB of memory
+    cpu: "500m" # Request 0.5 vCPUs
+  limits:
+    memory: "2Gi" # Limit memory to 2 GB
+    cpu: "750m" # Limit CPU to 0.75 vCPUs
+
+livenessProbe:
+  httpGet:
+    path: /actuator/health
+    port: 8083
+  initialDelaySeconds: 140
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /actuator/health
+    port: 8083
+  initialDelaySeconds: 130
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+tolerations:
+  - key: node.kubernetes.io/not-ready
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 300
+  - key: node.kubernetes.io/unreachable
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 300
+
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+            - key: app.kubernetes.io/instance
+              operator: In
+              values:
+                - {{ chart_name }}-{{ environment }}
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - {{ chart_name }}
+        topologyKey: kubernetes.io/hostname
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/instance
+                operator: In
+                values:
+                  - {{ chart_name }}-{{ environment }}
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - {{ chart_name }}
+          topologyKey: topology.kubernetes.io/zone
+
+scaledObject:
+  name: {{ chart_name }}-scaledobject
+  namespace: {{ chart_name }}
+  scaleTargetRef:
+    name: {{ chart_name }}-{{ environment }}
+  minReplicaCount: 2
+  maxReplicaCount: 3
+  cooldownPeriod: 300
+  triggers:
+    - type: memory
+      metricType: Utilization
+      metadata:
+        value: "85"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "85"
+
+pdb:
+  create: true
+  minAvailable: 1
+
