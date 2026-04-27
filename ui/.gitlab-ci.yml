@@ -1,0 +1,161 @@
+spec:
+  inputs:
+    deploy:
+      description: "Target environment for deployment"
+      type: string
+      default: "sit"
+      options:
+        - "sit"
+        - "uat"
+        - "prod"
+
+---
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Dependency-Scanning.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+  - project: "redpinholdings/devops/gitlab-job-templates"
+    ref: main
+    file:
+      - ".gitlab-eks-template.yml"
+      - "devsecops/.gitlab-node-codequality-template.yml"
+
+
+stages:
+  - build
+  - deployment_sit
+  - deploy_project
+  - security
+  - test
+  - coverage
+  - quality
+
+variables:
+  # ArgoCD Application Variables
+  ARGOCD_APP_NAME: "self-service-frontend" # Default ArgoCD application name prefix
+  # Build Variables
+  ECR_REPO_NAME: "cdh-prod-self-service-ecr-repo"
+  # GitLab Security Variables
+  GITLAB_ADVANCED_SAST_ENABLED: "true"
+  SAST_EXPERIMENTAL_FEATURES: "true" # Enables Advanced SAST
+  SAST_DISABLE_DIND: "true"
+  SEMGREP_DISABLED: "true"
+  SECURE_LOG_LEVEL: "debug"
+  DS_EXCLUDED_PATHS: ""
+  IMAGE_TAG: ${CI_COMMIT_SHORT_SHA}
+
+# Define just the rules separately
+.merge_request_rules: &merge_request_rules
+  - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    when: always
+
+.security_job_rules: &security_job_rules
+  - if: '$CI_COMMIT_TAG == null && $CI_PIPELINE_SOURCE == "push"'
+    when: always
+
+# # Combine both rules under one list
+.combined_rules: &combined_rules
+  - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    when: always
+  - if: '$CI_COMMIT_TAG == null && $CI_PIPELINE_SOURCE == "push"'
+    when: always
+
+# Define reusable tags (optional, if needed)
+.shared_tags: &shared_tags
+  - dione-node20-runner
+
+docker_build:
+  stage: build
+  extends: .docker_build
+  environment:
+    name: $DEPLOY_ENV
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.deploy ]]" == "sit" && ($CI_COMMIT_BRANCH =~ /^feature.*/ || $CI_COMMIT_BRANCH == "master")'
+      variables:
+        DEPLOY_ENV: "sit"
+  artifacts:
+    paths:
+      - build.env
+    expire_in: 1 week
+  tags:
+    - dione-node20-runner
+
+deployment_sit:
+  stage: deployment_sit
+  extends: .deployment
+  environment:
+    name: sit
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && "$[[ inputs.deploy ]]" == "sit" && ($CI_COMMIT_BRANCH =~ /^feature.*/ || $CI_COMMIT_BRANCH == "master")'
+  variables:
+    DEPLOY_ENV: "sit"
+    HELM_VALUES_FILE: helm/values.yaml
+    ARGOCD_APPLICATION: ${ARGOCD_APP_NAME}
+  tags:
+    - dione-node22-runner
+
+gitlab-advanced-sast:
+  stage: security
+  dependencies: []
+  allow_failure: true
+  rules: *security_job_rules
+  tags: *shared_tags
+
+semgrep-sast:
+  stage: test
+  rules: *security_job_rules
+  tags: *shared_tags
+
+secret_detection:
+  stage: test
+  rules: *security_job_rules
+  tags: *shared_tags
+
+gemnasium-dependency_scanning:
+  stage: test
+  dependencies: []
+  artifacts:
+    reports:
+      dependency_scanning: gl-dependency-scanning-report.json
+    paths:
+      - gl-dependency-scanning-report.json
+    expire_in: 7 days
+  allow_failure: true
+  rules: *security_job_rules
+  tags:
+    - react-dependency-scan-runner
+
+code_quality:
+  stage: quality
+  image: registry.gitlab.com/redpinholdings/devops/runners-docker-manager/node22-code-quality
+  script:
+    - npm ci
+    - npx eslint apps/pfx/src -f json -o eslint-report.json || true
+    - if [ -f eslint-report.json ]; then node /usr/local/bin/eslint-to-codeclimate.cjs eslint-report.json; fi
+  artifacts:
+    reports:
+      codequality: gl-code-quality-report.json
+  rules:
+    - if: '$CI_MERGE_REQUEST_IID && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"'
+      when: always
+  tags:
+    - node22-code-quality-runner
+
+
+# code_coverage:
+#   stage: coverage
+#   before_script:
+#     - npm install
+#   image: node:22.19.0
+#   allow_failure: false
+#   script:
+#     - npm ci --legacy-peer-deps
+#     - npm run test -- --ci --coverage --coverageReporters=text --coverageReporters=cobertura --silent || true
+#   coverage: '/All files[^|]*\|[^|]*\s+([\d\.]+)/'
+#   artifacts:
+#     reports:
+#       coverage_report:
+#         coverage_format: cobertura
+#         path: coverage/cobertura-coverage.xml
+#   rules: *combined_rules
+#   tags: *shared_tags

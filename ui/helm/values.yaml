@@ -1,0 +1,183 @@
+namespace:
+  name: self-service-frontend
+  labels:
+    environment: sit
+
+image:
+  repository: 003505291823.dkr.ecr.eu-west-2.amazonaws.com/cdh-prod-self-service-ecr-repo
+  pullPolicy: Always
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: "b1d232ed"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  # annotations:
+  #    eks.amazonaws.com/role-arn: arn:aws:iam::003505291823:role/cdh-prod-devops-infra-eks-self-svc-acc-role
+  name: "self-service-frontend-sa"
+
+podAnnotations:
+  restart-timestamp: 28052025-172310 # Provide date and time stamp in DDMMYYYY-HHMMSS format
+podLabels: {}
+
+podSecurityContext: {}
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 5173 # Service port for clients
+  targetPort: 5173 # Port on the pod
+
+ingress:
+  enabled: true
+  annotations:
+    alb.ingress.kubernetes.io/backend-protocol: HTTP
+    alb.ingress.kubernetes.io/group.name: self-service
+    alb.ingress.kubernetes.io/group.order: "1"
+    alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/load-balancer-name: cdh-prod-self-svc-eks-int-alb
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/security-groups: sg-0cf2f22e14cf5e7f0 ## cdh-prod-devops-lb-sg
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-port: "5173"
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:eu-west-2:003505291823:certificate/34c70f1b-d483-4598-b6ba-6087e3ce42d7 #devopshub.redpincompany.com
+    alb.ingress.kubernetes.io/subnets: subnet-0d468a6a179784bb7, subnet-0848514ac1b5a59bb # cdh-prod-pvt-devops-lb-eu-west-2b cdh-prod-pvt-devops-lb-eu-west-2a
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=60
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    alb.ingress.kubernetes.io/load-balancer-attributes: deletion_protection.enabled=true
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/tags: map-migrated=d-server-02g3875ws7yaqz,Provisioner=helm,ApplicationID=self-service,CostCenter=Productengg,Environment=PROD,Product=Devops,AppName=self-service
+    alb.ingress.kubernetes.io/success-codes: 200-399
+
+  generation: 2
+  labels:
+    app.kubernetes.io/instance: self-service-frontend
+    app.kubernetes.io/name: self-service-frontend
+  name: self-service
+  namespace: self-service-frontend
+  hosts:
+  - host: devopshub.redpincompany.com 
+    paths:
+       - path: /
+         pathType: Prefix
+         backend:
+            service:
+              name: self-service-frontend
+              port:
+                number: 5173
+
+
+  tls: []
+
+resources:
+  requests:
+    memory: "256Mi" # Request 256Mi of memory
+    cpu: "200m" # Request 0.2 vCPUs
+  limits:
+    memory: "512Mi" # Limit memory to 512Mi
+    cpu: "300m" # Limit CPU to 0.3 vCPUs
+
+livenessProbe:
+  httpGet:
+    path: /
+    port: 5173
+    scheme: HTTP
+  initialDelaySeconds: 60
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /
+    port: 5173
+    scheme: HTTP
+  initialDelaySeconds: 75
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# Additional volumes on the output Deployment definition.
+volumes: []
+# - name: foo
+#   secret:
+#     secretName: mysecret
+#     optional: false
+
+# Additional volumeMounts on the output Deployment definition.
+volumeMounts: []
+# - name: foo
+#   mountPath: "/etc/foo"
+#   readOnly: true
+
+nodeSelector: {}
+
+tolerations:
+  - key: node.kubernetes.io/not-ready
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 300
+  - key: node.kubernetes.io/unreachable
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 300
+
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+            - key: app.kubernetes.io/instance
+              operator: In
+              values:
+                - self-service
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - self-service
+        topologyKey: kubernetes.io/hostname
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/instance
+                operator: In
+                values:
+                  - self-service
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - self-service
+          topologyKey: topology.kubernetes.io/zone
+
+scaledObject:
+  name: self-service-scaledobject
+  namespace: self-service-frontend
+  scaleTargetRef:
+    name: self-service-frontend
+  minReplicaCount: 2 # Minimum replicas for cron scaling
+  maxReplicaCount: 3 # Maximum replicas for memory and CPU scaling
+  cooldownPeriod: 300 # Cooldown period in seconds
+  triggers:
+    - type: memory
+      metricType: Utilization
+      metadata:
+        value: "85" # Scale based on memory utilization
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "85" # Scale based on CPU utilization
+
+pdb:
+  create: true
+  minAvailable: 1
